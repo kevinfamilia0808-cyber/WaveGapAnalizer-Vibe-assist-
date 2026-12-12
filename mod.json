@@ -6,7 +6,7 @@
     "mac": "*",
     "ios": "2.2091"
   },
-  "version": "v0.1.0",
+  "version": "v0.1.3",
   "id": "zrelie.wavegap-analyzer",
   "name": "WaveGap Analyzer",
   "developer": "Zrelie",
@@ -92,19 +92,13 @@
       "name": "Silhouette view",
       "description": "Grey corridor shape on black, separate from gameplay."
     },
-    "silhouette-reachable-only": {
-      "type": "bool",
-      "default": false,
-      "name": "Silhouette: reachable space only",
-      "description": "Off (recommended) = stable corridor shape. On = only space the wave can actually reach."
-    },
     "silhouette-max-height": {
       "type": "float",
       "default": 150.0,
       "min": 30.0,
       "max": 400.0,
       "name": "Silhouette: max gap height (units)",
-      "description": "Open space taller than this (or with nothing above/below it) is not a corridor and is not drawn."
+      "description": "Gaps taller than this, or with nothing above/below them, are open air, not a corridor, and stay black."
     },
     "silhouette-player-marker": {
       "type": "bool",
