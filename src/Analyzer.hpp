@@ -1,18 +1,19 @@
 #pragma once
-// Corridor extraction + reachability. Pure algorithm, no Geometry Dash dependency.
+// Corridor extraction + reachability + survivability. Pure algorithm, no GD dependency.
 //
-// 1. Every obstacle is a convex quad. Its Minkowski sum with the wave hitbox box
-//    (+ user margin) is the area where the wave CENTRE may not be. For a convex
-//    quad the vertical slice of that sum at x equals the y-range of the quad
-//    clipped to the slab [x-halfW-m, x+halfW+m], padded by halfH+m (see slabYRange).
-//    So the wave is treated as a point and the slices are EXACT, not estimated.
-// 2. Slices are taken at "breakpoint" columns: every obstacle corner x (+- the
-//    hitbox half width, with a tiny epsilon pair for vertical edges) plus a coarse
-//    safety grid. Between two breakpoints each boundary is a straight line, so the
-//    corridor can be drawn exactly as trapezoids. (Where edges of two different
-//    obstacles cross between breakpoints, error is bounded by the grid step.)
-// 3. Reachability: free(i+1) INTERSECT expand(reach(i), dx*slope). Free but
-//    unreachable space is kept separately. Splits become route ids (alternatives).
+// 1. Every obstacle is a convex polygon. Its Minkowski sum with the wave hitbox box
+//    (+ user margin) is where the wave CENTRE may not be. For a convex polygon the
+//    vertical slice of that sum at x is the y-range of the polygon clipped to the slab
+//    [x-halfW-m, x+halfW+m], padded by halfH+m (see slabYRange). Exact, not estimated.
+// 2. Slices are taken at breakpoint columns (every obstacle corner x +- hitbox half
+//    width, epsilon pairs for vertical edges, plus a coarse safety grid) so corridor
+//    edges are straight lines between columns.
+// 3. Two reachability sets, both limited by the wave slope (|dy| <= dx * slope):
+//      reach    : starts from the wave's exact y            (what it can do from here)
+//      corridor : starts from the WHOLE free gap the wave is in (stable corridor shape)
+// 4. Survivability: an interval is "viable" only if some path continues from it to the
+//    end of the window (or, if nothing gets that far, to the farthest column reached).
+//    Reachable-but-doomed pockets are NOT viable.
 #include "Geometry.hpp"
 
 namespace wg {
@@ -22,19 +23,20 @@ struct Params {
     float halfW = 5, halfH = 5;
     float margin = 0;
     float scan = 300;         // how far ahead of px to analyse
-    float behind = 0;         // how far BEHIND px to also compute free space (reach starts at px)
-    float slope = 1.0f;   // ASSUMPTION (45 degree wave). Not validated for mini wave.
+    float behind = 0;         // how far BEHIND px to also compute free space
+    float slope = 1.0f;       // |dy/dx|: 1.0 normal wave (45 deg), 2.0 mini wave (63.43 deg)
     float yHalf = 240;
-    float grid = 2.0f;    // safety grid between breakpoints
+    float grid = 2.0f;
     int maxCols = 3000;
 };
 
-struct ReachInterval { Interval iv; int route = 0; };
+struct ReachInterval { Interval iv; int route = 0; bool viable = false; };
 
 struct Column {
     float x = 0;
     std::vector<Interval> freeSpace;
     std::vector<ReachInterval> reach;
+    std::vector<ReachInterval> corridor;
 };
 
 struct Result {
@@ -42,18 +44,20 @@ struct Result {
     float yLo = 0, yHi = 0;
     int mainRoute = 0;
     int deadColumn = -1;  // first column with no reachable space, -1 if none
-    int seedIdx = 0;      // column where the wave is (reachability starts here)
+    int seedIdx = 0;
 };
 
 inline void analyze(std::vector<Quad const*> obs, Params const& P, Result& R) {
     R = Result{};
     float padX = P.halfW + P.margin, padY = P.halfH + P.margin;
+    float slope = std::max(0.1f, P.slope);
     float xStart = P.px - P.behind;
     float xEnd = P.px + P.scan;
     R.yLo = P.py - P.yHalf; R.yHi = P.py + P.yHalf;
 
-    // jump-over guard: step must stay below the thinnest padded obstacle
-    float grid = std::min(P.grid, std::max(1.f, 0.8f * 2.f * padY));
+    // jump-over guard: the vertical travel per step (dx*slope) must stay below the
+    // thinnest padded obstacle, so a route can never hop over an obstacle between columns
+    float grid = std::min(P.grid, std::max(0.5f, 0.8f * 2.f * padY / slope));
 
     std::vector<float> xs;
     xs.reserve(1024);
@@ -77,7 +81,7 @@ inline void analyze(std::vector<Quad const*> obs, Params const& P, Result& R) {
     }
     std::sort(xs.begin(), xs.end());
     xs.erase(std::unique(xs.begin(), xs.end(), [](float a, float b) { return std::fabs(a - b) < 2e-4f; }), xs.end());
-    if ((int)xs.size() > P.maxCols) { // thin out, keep every k-th
+    if ((int)xs.size() > P.maxCols) {
         size_t k = (xs.size() + P.maxCols - 1) / P.maxCols;
         std::vector<float> t;
         for (size_t i = 0; i < xs.size(); i += k) t.push_back(xs[i]);
@@ -117,36 +121,60 @@ inline void analyze(std::vector<Quad const*> obs, Params const& P, Result& R) {
     size_t seed = 0;
     while (seed + 1 < R.cols.size() && R.cols[seed].x < P.px - 2e-4f) ++seed;
     R.seedIdx = (int)seed;
-    for (auto const& f : R.cols[seed].freeSpace)
-        if (P.py >= f.lo && P.py <= f.hi) R.cols[seed].reach.push_back({{P.py, P.py}, 0});
-
     int nextRoute = 1;
-    int lastAlive = R.cols[seed].reach.empty() ? -1 : (int)seed;
-    for (size_t i = seed; i + 1 < R.cols.size(); ++i) {
-        Column& cur = R.cols[i];
-        Column& nxt = R.cols[i + 1];
-        if (cur.reach.empty()) break;
-        float d = (nxt.x - cur.x) * P.slope;
-        std::vector<ReachInterval> cand;
-        for (auto const& r : cur.reach) {
-            float elo = r.iv.lo - d, ehi = r.iv.hi + d;
-            int hits = 0;
-            for (auto const& f : nxt.freeSpace) {
-                float lo = std::max(elo, f.lo), hi = std::min(ehi, f.hi);
-                if (lo > hi) continue;
-                cand.push_back({{lo, hi}, hits == 0 ? r.route : nextRoute++});
-                ++hits;
+
+    // forward propagation of a reachable set; `whole` seeds the entire free gap, else the exact y
+    auto run = [&](std::vector<ReachInterval> Column::*set, bool whole) -> int {
+        Column& s0 = R.cols[seed];
+        for (auto const& f : s0.freeSpace)
+            if (P.py >= f.lo && P.py <= f.hi) (s0.*set).push_back({whole ? f : Interval{P.py, P.py}, 0, false});
+        int last = (s0.*set).empty() ? -1 : (int)seed;
+        for (size_t i = seed; i + 1 < R.cols.size(); ++i) {
+            Column& cur = R.cols[i];
+            Column& nxt = R.cols[i + 1];
+            if ((cur.*set).empty()) break;
+            float d = (nxt.x - cur.x) * slope;
+            std::vector<ReachInterval> cand;
+            for (auto const& r : (cur.*set)) {
+                float elo = r.iv.lo - d, ehi = r.iv.hi + d;
+                int hits = 0;
+                for (auto const& f : nxt.freeSpace) {
+                    float lo = std::max(elo, f.lo), hi = std::min(ehi, f.hi);
+                    if (lo > hi) continue;
+                    cand.push_back({{lo, hi}, hits == 0 ? r.route : nextRoute++, false});
+                    ++hits;
+                }
             }
+            std::sort(cand.begin(), cand.end(), [](ReachInterval const& a, ReachInterval const& b) { return a.iv.lo < b.iv.lo; });
+            for (auto const& c : cand) {
+                auto& out = (nxt.*set);
+                if (!out.empty() && c.iv.lo <= out.back().iv.hi) {
+                    out.back().iv.hi = std::max(out.back().iv.hi, c.iv.hi);
+                    out.back().route = std::min(out.back().route, c.route);
+                } else out.push_back(c);
+            }
+            if (!(nxt.*set).empty()) last = (int)i + 1;
         }
-        std::sort(cand.begin(), cand.end(), [](ReachInterval const& a, ReachInterval const& b) { return a.iv.lo < b.iv.lo; });
-        for (auto const& c : cand) {
-            if (!nxt.reach.empty() && c.iv.lo <= nxt.reach.back().iv.hi) {
-                nxt.reach.back().iv.hi = std::max(nxt.reach.back().iv.hi, c.iv.hi);
-                nxt.reach.back().route = std::min(nxt.reach.back().route, c.route);
-            } else nxt.reach.push_back(c);
+        return last;
+    };
+
+    // survivability: mark intervals from which a path continues to column `last`
+    auto prune = [&](std::vector<ReachInterval> Column::*set, int last) {
+        if (last < 0) return;
+        for (auto& r : (R.cols[last].*set)) r.viable = true;
+        for (int i = last - 1; i >= (int)seed; --i) {
+            float d = (R.cols[i + 1].x - R.cols[i].x) * slope;
+            for (auto& a : (R.cols[i].*set))
+                for (auto const& b : (R.cols[i + 1].*set))
+                    if (b.viable && b.iv.lo <= a.iv.hi + d && b.iv.hi >= a.iv.lo - d) { a.viable = true; break; }
         }
-        if (!nxt.reach.empty()) lastAlive = (int)i + 1;
-    }
+    };
+
+    int lastAlive = run(&Column::reach, false);
+    int lastCorr = run(&Column::corridor, true);
+    prune(&Column::reach, lastAlive);
+    prune(&Column::corridor, lastCorr);
+
     if (lastAlive < 0) { R.deadColumn = (int)seed; return; }
     if (lastAlive < (int)R.cols.size() - 1) R.deadColumn = lastAlive + 1;
     float best = -1;
@@ -155,7 +183,6 @@ inline void analyze(std::vector<Quad const*> obs, Params const& P, Result& R) {
 }
 
 // Which interval of column a continues into which interval of column b.
-// (b may be reached from a if they overlap after allowing dy = dx*slope.)
 template <class A, class B, class F>
 inline void linkIntervals(std::vector<A> const& a, std::vector<B> const& b, float d, F&& cb) {
     auto ivA = [](A const& v) { if constexpr (requires { v.iv; }) return v.iv; else return v; };
