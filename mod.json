@@ -1,0 +1,48 @@
+{
+  "geode": "6.0.0",
+  "gd": "*",
+  "version": "v0.1.0",
+  "id": "zrelie.wavegap-analyzer",
+  "name": "WaveGap Analyzer",
+  "developer": "Zrelie",
+  "description": "Extracts and visualises the wave corridor from real collision geometry. Visualisation only, never plays for you.",
+  "tags": ["utility", "enhancement", "interface"],
+  "settings": {
+    "enabled": { "type": "bool", "default": true, "name": "Enable visualization" },
+    "show-collision": { "type": "bool", "default": true, "name": "Show collision boundaries (red)" },
+    "show-safe": { "type": "bool", "default": true, "name": "Show safe regions (green)" },
+    "show-narrow": { "type": "bool", "default": true, "name": "Show narrow gaps (orange)" },
+    "show-paths": { "type": "bool", "default": true, "name": "Show projected paths (blue / white)" },
+    "show-alternatives": { "type": "bool", "default": true, "name": "Show alternative routes" },
+    "opacity": {
+      "type": "float", "default": 0.35, "min": 0.05, "max": 1.0,
+      "control": { "slider": true }, "name": "Overlay opacity"
+    },
+    "margin": {
+      "type": "float", "default": 0.0, "min": 0.0, "max": 10.0,
+      "name": "Margin of error (units)",
+      "description": "Extra padding added around every obstacle."
+    },
+    "scan-distance": {
+      "type": "float", "default": 300.0, "min": 120.0, "max": 1200.0,
+      "name": "Scan distance (units)",
+      "description": "How far ahead of the wave to analyse."
+    },
+    "narrow-threshold": {
+      "type": "float", "default": 6.0, "min": 1.0, "max": 40.0,
+      "name": "Narrow gap threshold (units)",
+      "description": "Corridors (after hitbox) smaller than this are orange. Never below 2 physics steps."
+    },
+    "silhouette-view": {
+      "type": "string", "default": "Off",
+      "one-of": ["Off", "Split screen", "Fullscreen"],
+      "name": "Silhouette view",
+      "description": "Grey corridor shape on black, separate from gameplay."
+    },
+    "silhouette-reachable-only": {
+      "type": "bool", "default": true,
+      "name": "Silhouette: reachable space only",
+      "description": "Off = show all geometrically open space."
+    }
+  }
+}
