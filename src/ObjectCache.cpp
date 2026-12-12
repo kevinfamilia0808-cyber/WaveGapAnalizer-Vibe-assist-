@@ -43,9 +43,7 @@ void ObjectCache::addToBuckets(int idx) {
 void ObjectCache::build(CCArray* objects) {
     clear();
     if (!objects) return;
-    CCObject* it = nullptr;
-    CCARRAY_FOREACH(objects, it) {
-        auto* o = static_cast<GameObject*>(it);
+    for (auto* o : CCArrayExt<GameObject*>(objects)) {
         if (!o) continue;
         auto t = o->m_objectType;
         if (t != GameObjectType::Solid && t != GameObjectType::Hazard && t != GameObjectType::Slope) continue;
