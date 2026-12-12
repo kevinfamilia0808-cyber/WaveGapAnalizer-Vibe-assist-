@@ -21,7 +21,8 @@ struct Params {
     float px = 0, py = 0;
     float halfW = 5, halfH = 5;
     float margin = 0;
-    float scan = 300;
+    float scan = 300;         // how far ahead of px to analyse
+    float behind = 0;         // how far BEHIND px to also compute free space (reach starts at px)
     float slope = 1.0f;   // ASSUMPTION (45 degree wave). Not validated for mini wave.
     float yHalf = 240;
     float grid = 2.0f;    // safety grid between breakpoints
@@ -40,12 +41,14 @@ struct Result {
     std::vector<Column> cols;
     float yLo = 0, yHi = 0;
     int mainRoute = 0;
-    int deadColumn = -1;
+    int deadColumn = -1;  // first column with no reachable space, -1 if none
+    int seedIdx = 0;      // column where the wave is (reachability starts here)
 };
 
 inline void analyze(std::vector<Quad const*> obs, Params const& P, Result& R) {
     R = Result{};
     float padX = P.halfW + P.margin, padY = P.halfH + P.margin;
+    float xStart = P.px - P.behind;
     float xEnd = P.px + P.scan;
     R.yLo = P.py - P.yHalf; R.yHi = P.py + P.yHalf;
 
@@ -54,18 +57,19 @@ inline void analyze(std::vector<Quad const*> obs, Params const& P, Result& R) {
 
     std::vector<float> xs;
     xs.reserve(1024);
-    for (float x = P.px; x <= xEnd; x += grid) xs.push_back(x);
+    for (float x = xStart; x <= xEnd; x += grid) xs.push_back(x);
+    xs.push_back(P.px);
     xs.push_back(xEnd);
     std::vector<Quad const*> inWin;
     for (auto const* q : obs) {
-        if (q->maxX + padX < P.px || q->minX - padX > xEnd) continue;
+        if (q->maxX + padX < xStart || q->minX - padX > xEnd) continue;
         inWin.push_back(q);
         for (int i = 0; i < 4; ++i) {
             float vx = q->p[i].x;
             bool vertical = std::fabs(vx - q->p[(i + 1) % 4].x) < 1e-4f;
             for (float s : {-padX, padX}) {
                 float x = vx + s;
-                if (x < P.px || x > xEnd) continue;
+                if (x < xStart || x > xEnd) continue;
                 xs.push_back(x);
                 if (vertical) { xs.push_back(x - 1e-3f); xs.push_back(x + 1e-3f); }
             }
@@ -110,12 +114,15 @@ inline void analyze(std::vector<Quad const*> obs, Params const& P, Result& R) {
     }
     if (R.cols.empty()) return;
 
-    for (auto const& f : R.cols[0].freeSpace)
-        if (P.py >= f.lo && P.py <= f.hi) R.cols[0].reach.push_back({{P.py, P.py}, 0});
+    size_t seed = 0;
+    while (seed + 1 < R.cols.size() && R.cols[seed].x < P.px - 2e-4f) ++seed;
+    R.seedIdx = (int)seed;
+    for (auto const& f : R.cols[seed].freeSpace)
+        if (P.py >= f.lo && P.py <= f.hi) R.cols[seed].reach.push_back({{P.py, P.py}, 0});
 
     int nextRoute = 1;
-    int lastAlive = R.cols[0].reach.empty() ? -1 : 0;
-    for (size_t i = 0; i + 1 < R.cols.size(); ++i) {
+    int lastAlive = R.cols[seed].reach.empty() ? -1 : (int)seed;
+    for (size_t i = seed; i + 1 < R.cols.size(); ++i) {
         Column& cur = R.cols[i];
         Column& nxt = R.cols[i + 1];
         if (cur.reach.empty()) break;
@@ -140,7 +147,7 @@ inline void analyze(std::vector<Quad const*> obs, Params const& P, Result& R) {
         }
         if (!nxt.reach.empty()) lastAlive = (int)i + 1;
     }
-    if (lastAlive < 0) { R.deadColumn = 0; return; }
+    if (lastAlive < 0) { R.deadColumn = (int)seed; return; }
     if (lastAlive < (int)R.cols.size() - 1) R.deadColumn = lastAlive + 1;
     float best = -1;
     for (auto const& r : R.cols[lastAlive].reach)
