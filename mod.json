@@ -1,6 +1,11 @@
 {
   "geode": "6.0.0",
-  "gd": "*",
+  "gd": {
+    "win": "*",
+    "android": "*",
+    "mac": "*",
+    "ios": "2.2091"
+  },
   "version": "v0.1.0",
   "id": "zrelie.wavegap-analyzer",
   "name": "WaveGap Analyzer",
